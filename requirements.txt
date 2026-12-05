@@ -1,0 +1,2 @@
+requests>=2.31.0
+cryptography>=41.0        # 读浏览器 Cookie 自动填网盘凭证（DPAPI + AES-GCM 解密）
