@@ -221,7 +221,13 @@ class TestGuiLayout(unittest.TestCase):
         import tkinter as tk
         from downloader import Engine
         import gui
-        cls.root = tk.Tk()
+        # ⚠ 没有显示器（CI runner / 无 GUI 的服务器）就跳过 GUI 测试：
+        #   tk.Tk() 会失败，且在非主线程被 GC 会报
+        #   "RuntimeError: main thread is not in main loop"。
+        try:
+            cls.root = tk.Tk()
+        except Exception as exc:
+            raise unittest.SkipTest(f"无 GUI 环境，跳过：{exc}")
         cls.root.withdraw()
         cls.engine = Engine()
         cls.app = gui.MainWindow(cls.engine)
