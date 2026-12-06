@@ -30,6 +30,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -105,6 +106,15 @@ BROWSERS: List[Tuple[str, List[str]]] = [
 ]
 
 _CREATE_NO_WINDOW = 0x08000000
+_IS_WINDOWS = sys.platform.startswith("win")
+
+
+def _popen_kwargs() -> dict:
+    """subprocess.Popen 的平台相关参数。
+
+    ``creationflags`` 是 Windows 专有，Linux/macOS 上传了会报 ValueError。
+    """
+    return {"creationflags": _CREATE_NO_WINDOW} if _IS_WINDOWS else {}
 
 
 def find_browser() -> Optional[Tuple[str, Path]]:
@@ -528,7 +538,7 @@ def login_in_browser(provider: str,
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=_CREATE_NO_WINDOW)
+            **_popen_kwargs())
     except Exception as exc:
         shutil.rmtree(profile, ignore_errors=True)
         return LoginResult(provider=provider, ok=False,
@@ -697,7 +707,7 @@ class BrowserSession:
         try:
             self.proc = subprocess.Popen(
                 cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=_CREATE_NO_WINDOW)
+                **_popen_kwargs())
         except Exception as exc:
             self.status(f"启动浏览器失败：{exc}")
             return False

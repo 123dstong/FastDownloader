@@ -6,7 +6,6 @@ AES-GCM 部分用真的 AESGCM 加密。这样跑的是完整解密链路，但�
 """
 import base64
 import ctypes
-import ctypes.wintypes as wt
 import json
 import sqlite3
 import shutil
@@ -17,7 +16,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# ⚠ ctypes.wintypes / DPAPI 是 **Windows 专有** —— Linux/macOS 上直接
+#   import 就炸。整个模块在非 Windows 上跳过。
+IS_WINDOWS = sys.platform.startswith("win")
+if IS_WINDOWS:
+    import ctypes.wintypes as wt
+else:                                    # pragma: no cover
+    wt = None
+
 import browser_cookies as bc  # noqa: E402
+
+if not IS_WINDOWS:
+    raise unittest.SkipTest("浏览器 Cookie 自动读取是 Windows 专有功能")
 
 
 # ---------------------------------------------------------------------------

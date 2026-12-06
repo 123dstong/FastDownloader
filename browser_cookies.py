@@ -237,19 +237,36 @@ def _find_client_cookies(root: Path) -> Optional[Path]:
 # 进程检测
 # ---------------------------------------------------------------------------
 def _running(names: Sequence[str]) -> bool:
-    """tasklist 检测进程是否在跑（不引入 psutil 依赖）。"""
-    for n in set(names):
-        try:
-            r = subprocess.run(
-                ["tasklist", "/FI", f"IMAGENAME eq {n}", "/NH"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", creationflags=_CREATE_NO_WINDOW,
-                timeout=15)
-            if n.lower() in (r.stdout or "").lower():
-                return True
-        except Exception:
-            continue
-    return False
+    """检测进程是否在跑（不引入 psutil 依赖）。
+
+    Windows 用 ``tasklist``；其它平台用 ``ps``（macOS/Linux 都有）。
+    """
+    targets = set(names)
+    if not targets:
+        return False
+    if IS_WINDOWS:
+        for n in targets:
+            try:
+                r = subprocess.run(
+                    ["tasklist", "/FI", f"IMAGENAME eq {n}", "/NH"],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", creationflags=_CREATE_NO_WINDOW,
+                    timeout=15)
+                if n.lower() in (r.stdout or "").lower():
+                    return True
+            except Exception:
+                continue
+        return False
+
+    # POSIX：ps -eo comm=
+    try:
+        r = subprocess.run(["ps", "-eo", "comm="], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=15)
+        procs = {line.strip().lower() for line in (r.stdout or "").splitlines()
+                 if line.strip()}
+    except Exception:
+        return False
+    return any(n.lower() in procs for n in targets)
 
 
 def browser_running(info: BrowserInfo) -> bool:
@@ -271,6 +288,8 @@ def close_browser(names: Sequence[str], settle: float = 2.0) -> int:
     if not initial:
         return 0
     for n in targets:
+        if not IS_WINDOWS:
+            continue        # 非 Windows 不主动杀进程（由用户自己关）
         try:
             subprocess.run(["taskkill", "/IM", n, "/T"],
                            capture_output=True, creationflags=_CREATE_NO_WINDOW,
@@ -282,12 +301,13 @@ def close_browser(names: Sequence[str], settle: float = 2.0) -> int:
     closed = 0
     for n in initial:
         if _running([n]):
-            try:
-                subprocess.run(["taskkill", "/F", "/IM", n, "/T"],
-                                capture_output=True,
-                                creationflags=_CREATE_NO_WINDOW, timeout=20)
-            except Exception:
-                continue
+            if IS_WINDOWS:
+                try:
+                    subprocess.run(["taskkill", "/F", "/IM", n, "/T"],
+                                   capture_output=True,
+                                   creationflags=_CREATE_NO_WINDOW, timeout=20)
+                except Exception:
+                    continue
         if not _running([n]):
             closed += 1
     return closed
@@ -296,12 +316,30 @@ def close_browser(names: Sequence[str], settle: float = 2.0) -> int:
 # ---------------------------------------------------------------------------
 # DPAPI / AES-GCM 解密
 # ---------------------------------------------------------------------------
-class _DATA_BLOB(ctypes.Structure):
-    _fields_ = [("cbData", wt.DWORD), ("lpData", ctypes.c_void_p)]
+# ⚠ DPAPI 是 **Windows 专有**。非 Windows（Linux/macOS）上整个
+#   「读浏览器 Cookie」功能不可用 —— 相关调用要优雅降级，
+#   不能在 import 阶段就炸掉（否则 CI 在 Ubuntu 上直接 collection error）。
+IS_WINDOWS = sys.platform.startswith("win")
+
+if IS_WINDOWS:
+    import ctypes.wintypes as wt
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wt.DWORD), ("lpData", ctypes.c_void_p)]
+else:                                   # pragma: no cover - 仅占位
+    wt = None
+
+    class _DATA_BLOB(ctypes.Structure):  # type: ignore[no-redef]
+        _fields_ = [("cbData", ctypes.c_uint), ("lpData", ctypes.c_void_p)]
 
 
 def _dpapi(data: bytes) -> bytes:
-    """Windows DPAPI 解密（纯 ctypes，不依赖 pywin32）。"""
+    """Windows DPAPI 解密（纯 ctypes，不依赖 pywin32）。
+
+    非 Windows 平台直接抛 RuntimeError（调用方应先判 IS_WINDOWS）。
+    """
+    if not IS_WINDOWS:
+        raise RuntimeError("DPAPI 只在 Windows 上可用")
     crypt32 = ctypes.windll.crypt32
     crypt32.CryptUnprotectData.argtypes = [
         ctypes.POINTER(_DATA_BLOB), ctypes.c_void_p,
