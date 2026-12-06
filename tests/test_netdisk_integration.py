@@ -72,6 +72,19 @@ class NetdiskDownloadIntegration(unittest.TestCase):
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = f"http://127.0.0.1:{cls.port}/file.bin"
+        # ⚠ 等端口真正可连 —— CI 上线程还没起来就连会 ConnectionRefused
+        #   （本地跑太快反而看不出来，CI runner 上必现）
+        import socket as _socket
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                with _socket.create_connection(("127.0.0.1", cls.port),
+                                              timeout=1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("mock HTTP server 启动超时")
 
     @classmethod
     def tearDownClass(cls):
